@@ -1,4 +1,5 @@
 import { promises as fs } from "fs";
+import os from "os";
 import path from "path";
 import {
   PAYMENT_METHODS,
@@ -11,8 +12,11 @@ import {
   type PaymentStatus,
 } from "@/data/studio";
 
-const DATA_DIR = path.join(process.cwd(), "data");
-const BOOKINGS_FILE = path.join(DATA_DIR, "bookings.json");
+const BUNDLED_DATA_DIR = path.join(process.cwd(), "data");
+const BUNDLED_BOOKINGS_FILE = path.join(BUNDLED_DATA_DIR, "bookings.json");
+const WRITABLE_DATA_DIR =
+  process.env.VERCEL === "1" ? path.join(os.tmpdir(), "monteiro-booking-data") : BUNDLED_DATA_DIR;
+const BOOKINGS_FILE = path.join(WRITABLE_DATA_DIR, "bookings.json");
 
 const VALID_STATUSES: Set<BookingStatus> = new Set([
   "pending",
@@ -174,17 +178,29 @@ async function readUnlocked(): Promise<BookingRecord[]> {
       return parsed;
     }
   } catch {
-    // Seed file on first read
+    if (BOOKINGS_FILE !== BUNDLED_BOOKINGS_FILE) {
+      try {
+        const bundled = await fs.readFile(BUNDLED_BOOKINGS_FILE, "utf-8");
+        const parsedBundled = JSON.parse(bundled) as BookingRecord[];
+        if (Array.isArray(parsedBundled)) {
+          await fs.mkdir(WRITABLE_DATA_DIR, { recursive: true });
+          await fs.writeFile(BOOKINGS_FILE, bundled, "utf-8");
+          return parsedBundled;
+        }
+      } catch {
+        // Fall through to buildSeedBookings
+      }
+    }
   }
 
   const seeded = buildSeedBookings();
-  await fs.mkdir(DATA_DIR, { recursive: true });
+  await fs.mkdir(WRITABLE_DATA_DIR, { recursive: true });
   await fs.writeFile(BOOKINGS_FILE, JSON.stringify(seeded, null, 2), "utf-8");
   return seeded;
 }
 
 async function writeUnlocked(bookings: BookingRecord[]): Promise<void> {
-  await fs.mkdir(DATA_DIR, { recursive: true });
+  await fs.mkdir(WRITABLE_DATA_DIR, { recursive: true });
   const tempFile = `${BOOKINGS_FILE}.tmp`;
   await fs.writeFile(tempFile, JSON.stringify(bookings, null, 2), "utf-8");
   await fs.rename(tempFile, BOOKINGS_FILE);
